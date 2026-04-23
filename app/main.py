@@ -1,10 +1,29 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.api import router
+from app.pools import start_pools, shutdown_pools
 
-app = FastAPI(title="CoreSpace AI", description="Face Verification Microservice")
 
-# CORS middleware
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Spawn isolated child processes for Paddle and DeepFace. The parent
+    # never imports either engine, which prevents the Windows OpenMP /
+    # oneDNN double-init crash.
+    start_pools()
+    try:
+        yield
+    finally:
+        shutdown_pools()
+
+
+app = FastAPI(
+    title="CoreSpace AI",
+    description="Face Verification Microservice",
+    lifespan=lifespan,
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:8000"],
@@ -13,5 +32,4 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include router
 app.include_router(router)

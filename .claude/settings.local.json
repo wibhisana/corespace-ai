@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c ' *)",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('app/paddle_service.py', encoding='utf-8'\\).read\\(\\)\\); print\\('parse OK'\\)\")"
+    ]
+  }
+}
