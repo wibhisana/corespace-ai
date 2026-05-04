@@ -7,3 +7,23 @@ deepface
 paddleocr
 paddlepaddle
 tf-keras
+
+# RAG / local HR chatbot — LangChain v1.x modular packages.
+# `langchain-classic` is required for the legacy chain helpers
+# (create_retrieval_chain, create_stuff_documents_chain) that v1.0
+# moved out of `langchain.chains`.
+langchain
+langchain-core
+langchain-classic
+langchain-community
+langchain-huggingface
+langchain-chroma
+langchain-ollama
+langchain-text-splitters
+chromadb
+sentence-transformers
+pypdf
+
+# Renders PDF pages to images for the OCR fallback path on scanned PDFs.
+# Pure-Python wheel — no Poppler/system deps, works on Windows out of the box.
+pymupdf

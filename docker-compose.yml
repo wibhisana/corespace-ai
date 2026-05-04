@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  corespace-api:
+    build: .
+    container_name: corespace_fastapi
+    ports:
+      - "5000:5000"
+    volumes:
+      # Membuka jalan agar Docker bisa membaca folder chroma_db di laptop Bli
+      - ./chroma_db:/app/chroma_db
+    extra_hosts:
+      # Jembatan ajaib agar Docker bisa menembus Windows dan memanggil Ollama
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

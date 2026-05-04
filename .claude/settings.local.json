@@ -2,7 +2,19 @@
   "permissions": {
     "allow": [
       "Bash(python -c ' *)",
-      "Bash(python -c \"import ast; ast.parse\\(open\\('app/paddle_service.py', encoding='utf-8'\\).read\\(\\)\\); print\\('parse OK'\\)\")"
+      "Bash(python -c \"import ast; ast.parse\\(open\\('app/paddle_service.py', encoding='utf-8'\\).read\\(\\)\\); print\\('parse OK'\\)\")",
+      "Bash(mkdir -p d:/development/Laravel/corespace-ai/data/raw)",
+      "Bash(mv \"d:/development/Laravel/corespace-ai/buku_saku_hrd.pdf.pdf\" \"d:/development/Laravel/corespace-ai/data/raw/buku_saku_hrd.pdf\")",
+      "PowerShell(& \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" -c \"import huggingface_hub, transformers, sentence_transformers; print\\('huggingface_hub', huggingface_hub.__version__\\); print\\('transformers', transformers.__version__\\); print\\('sentence_transformers', sentence_transformers.__version__\\)\")",
+      "PowerShell(& \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" -c \"from huggingface_hub.utils import HfHubHTTPError; print\\('utils import: OK'\\)\" 2>&1)",
+      "PowerShell(& \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" -c \"from huggingface_hub.errors import HfHubHTTPError; print\\('errors import: OK'\\)\" 2>&1)",
+      "PowerShell(& \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" -c \"from huggingface_hub import snapshot_download, HfHubHTTPError; print\\('top-level import: OK'\\)\" 2>&1)",
+      "PowerShell(& \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" -c \"import sys; sys.path.insert\\(0, r'D:\\\\development\\\\Laravel\\\\corespace-ai'\\); import importlib.util; spec = importlib.util.spec_from_file_location\\('dm', r'D:\\\\development\\\\Laravel\\\\corespace-ai\\\\download_model.py'\\); m = importlib.util.module_from_spec\\(spec\\); spec.loader.exec_module\\(m\\); print\\('download_model.py imports: OK'\\)\" 2>&1)",
+      "PowerShell(Remove-Item -Recurse -Force \"$env:USERPROFILE\\\\.cache\\\\huggingface\\\\hub\\\\models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2\" -ErrorAction SilentlyContinue; Write-Output \"--- Cache cleared, starting download ---\"; & \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\download_model.py\")",
+      "PowerShell(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -ne $null } | Select-Object @{N='Drive';E={$_.Name}}, @{N='Used \\(GB\\)';E={[math]::Round\\($_.Used/1GB,2\\)}}, @{N='Free \\(GB\\)';E={[math]::Round\\($_.Free/1GB,2\\)}}, @{N='Total \\(GB\\)';E={[math]::Round\\(\\($_.Used+$_.Free\\)/1GB,2\\)}} | Format-Table -AutoSize)",
+      "PowerShell($env:HF_HOME = \"D:\\\\hf_cache\"; New-Item -ItemType Directory -Force -Path \"D:\\\\hf_cache\" | Out-Null; Write-Output \"--- HF_HOME=$env:HF_HOME, starting download ---\"; & \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\download_model.py\")",
+      "PowerShell($env:HF_HOME = \"D:\\\\hf_cache\"; & \"D:\\\\development\\\\Laravel\\\\corespace-ai\\\\venv\\\\Scripts\\\\python.exe\" -m app.ingest_pdf 2>&1)",
+      "PowerShell(.\\\\venv\\\\Scripts\\\\python.exe -c \"from langchain_classic.chains import create_retrieval_chain; from langchain_classic.chains.combine_documents import create_stuff_documents_chain; print\\('OK - both imports resolve from langchain_classic'\\)\")"
     ]
   }
 }

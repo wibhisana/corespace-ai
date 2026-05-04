@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import router
+from app.api import router, get_hr_chain
 from app.pools import start_pools, shutdown_pools
 
 
@@ -12,6 +12,9 @@ async def lifespan(app: FastAPI):
     # never imports either engine, which prevents the Windows OpenMP /
     # oneDNN double-init crash.
     start_pools()
+    # Warm up the HR RAG chain (embeddings + Chroma + Ollama handle) so the
+    # first /hr-chat request doesn't pay the ~120MB model load.
+    get_hr_chain()
     try:
         yield
     finally:

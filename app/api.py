@@ -5,6 +5,15 @@ from concurrent.futures import ProcessPoolExecutor
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from typing import Any, Callable, Dict, Optional
 
+import os
+from pydantic import BaseModel
+from langchain_ollama import ChatOllama
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_chroma import Chroma
+from langchain_classic.chains import create_retrieval_chain
+from langchain_classic.chains.combine_documents import create_stuff_documents_chain
+from langchain_core.prompts import ChatPromptTemplate
+
 # NOTE: face_service and paddle_service are intentionally NOT imported here.
 # They live only inside their respective worker processes (app/pools.py).
 # Tesseract (pure-Python shell-out) stays in-process.
@@ -18,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+class HRChatRequest(BaseModel):
+    question: str
+
 
 async def _run_on_pool(
     get_pool: Callable[[], ProcessPoolExecutor],
@@ -26,14 +38,7 @@ async def _run_on_pool(
     fn: Callable[..., Any],
     *args: Any,
 ) -> Any:
-    """Run ``fn(*args)`` on a process pool with self-healing.
-
-    On ``BrokenProcessPool`` (child segfaulted / was OOM-killed), respawn
-    the pool so the next request is clean and re-raise so the caller can
-    translate to an HTTP response. We deliberately do NOT auto-retry: if
-    the crash was caused by this specific input (e.g. OOM on a huge
-    image), retrying would crash the fresh worker too.
-    """
+    """Run ``fn(*args)`` on a process pool with self-healing."""
     loop = asyncio.get_running_loop()
     try:
         return await loop.run_in_executor(get_pool(), fn, *args)
@@ -52,23 +57,11 @@ async def verify_face(
     reference_image: UploadFile = File(...),
     selfie_image: UploadFile = File(...)
 ) -> Dict[str, Any]:
-    """
-    Endpoint to verify if two uploaded images match.
-
-    Args:
-        reference_image: The reference face image.
-        selfie_image: The selfie image to compare.
-
-    Returns:
-        Dict with status, match result, similarity score, and message.
-    """
     try:
         ref_data = await reference_image.read()
         selfie_data = await selfie_image.read()
 
         try:
-            # Run DeepFace in its isolated child process — keeps TensorFlow
-            # out of the FastAPI parent, which is what kept killing the worker.
             result = await _run_on_pool(
                 face_pool, restart_face_pool, "face",
                 run_face, ref_data, selfie_data,
@@ -76,10 +69,7 @@ async def verify_face(
         except BrokenProcessPool:
             raise HTTPException(
                 status_code=503,
-                detail=(
-                    "Face worker crashed (likely OOM) and has been restarted. "
-                    "Please retry your request."
-                ),
+                detail="Face worker crashed (likely OOM) and has been restarted. Please retry your request.",
             )
 
         status = "error" if result.get("error", False) else "success"
@@ -89,7 +79,6 @@ async def verify_face(
             "similarity_score": result["similarity_score"],
             "message": result["message"]
         }
-
         return response
 
     except HTTPException:
@@ -103,10 +92,8 @@ async def extract_ktp_tesseract(
     ktp_image: UploadFile = File(...),
     debug: bool = False,
 ) -> Dict[str, Any]:
-    """Extract data using Tesseract OCR."""
     try:
         image_data = await ktp_image.read()
-        # Offload CPU-heavy OCR to a thread so we don't block the event loop
         extracted_data = await asyncio.to_thread(
             OCRService.extract_ktp_data, image_data
         )
@@ -127,12 +114,9 @@ async def extract_ktp_paddle(
     ktp_image: UploadFile = File(...),
     debug: bool = False,
 ) -> Dict[str, Any]:
-    """Extract data using PaddleOCR (Deep Learning)."""
     try:
         image_data = await ktp_image.read()
         try:
-            # Dispatch to the paddle worker. First call per worker downloads
-            # the model into .paddleocr/ — subsequent calls are fast.
             extracted_data = await _run_on_pool(
                 paddle_pool, restart_paddle_pool, "paddle",
                 run_paddle, image_data,
@@ -140,11 +124,7 @@ async def extract_ktp_paddle(
         except BrokenProcessPool:
             raise HTTPException(
                 status_code=503,
-                detail=(
-                    "Paddle worker crashed (likely OOM) and has been restarted. "
-                    "Please retry, or use /extract-ktp/tesseract which runs "
-                    "in-process and is unaffected."
-                ),
+                detail="Paddle worker crashed (likely OOM) and has been restarted. Please retry.",
             )
 
         if not debug:
@@ -163,17 +143,7 @@ async def extract_ktp_paddle(
 _PADDLE_COMPLETENESS_THRESHOLD: float = 70.0
 
 
-def _pick_winner(
-    paddle_data: Dict[str, Any],
-    tesseract_data: Dict[str, Any],
-) -> str:
-    """Decide which engine's result to return.
-
-    Rules (highest priority first):
-    1. Prefer the result whose NIK cross-validates against its DOB.
-    2. Otherwise prefer the result with higher data_completeness.
-    3. Tie → prefer Paddle (usually higher raw OCR quality).
-    """
+def _pick_winner(paddle_data: Dict[str, Any], tesseract_data: Dict[str, Any]) -> str:
     p_conf = paddle_data.get("confidence_score", {})
     t_conf = tesseract_data.get("confidence_score", {})
 
@@ -196,20 +166,9 @@ async def extract_ktp_smart(
     ktp_image: UploadFile = File(...),
     debug: bool = False,
 ) -> Dict[str, Any]:
-    """Smart ensemble: run PaddleOCR first, fall back to Tesseract when
-    Paddle's result is not confident enough, then return whichever engine
-    produced the best structured output.
-
-    Fallback triggers if Paddle either fails NIK cross-validation OR the
-    field completeness drops below 70%.
-    """
     try:
         image_data = await ktp_image.read()
 
-        # Step 1 — Paddle first (usually higher raw OCR quality). If the
-        # Paddle worker crashed, treat it as a "Paddle lost" result and
-        # fall through to the Tesseract fallback path — the caller still
-        # gets structured data, just from the surviving engine.
         paddle_crashed = False
         paddle_data: Dict[str, Any]
         try:
@@ -240,8 +199,6 @@ async def extract_ktp_smart(
         )
 
         if fallback_triggered:
-            # Step 2 — Tesseract as a second opinion (stays in-process,
-            # pytesseract shells out so no DLL conflict).
             tesseract_data = await asyncio.to_thread(
                 OCRService.extract_ktp_data, image_data
             )
@@ -253,8 +210,6 @@ async def extract_ktp_smart(
             engine_used = "paddle"
 
         winner_data = paddle_data if engine_used == "paddle" else tesseract_data
-        # Guaranteed non-None: if fallback didn't run, winner is Paddle;
-        # if it did, _pick_winner returned one of the two.
         assert winner_data is not None
 
         if not debug:
@@ -285,4 +240,99 @@ async def extract_ktp_smart(
             "metadata": metadata,
         }
     except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    
+
+# --- HR RAG chain ---
+_HR_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_HR_DB_DIR = os.path.join(_HR_BASE_DIR, "chroma_db")
+
+# PROMPT DIPERBARUI: Dibuat sangat sederhana agar model Qwen 3B tidak bingung
+_HR_SYSTEM_PROMPT = (
+    "Kamu adalah asisten HRD PT CoreSpace Teknologi Indonesia.\n"
+    "Jawab pertanyaan pengguna HANYA berdasarkan teks pada bagian 'Konteks' di bawah.\n\n"
+    "Aturan:\n"
+    "1. Jika jawaban ADA di Konteks, jawablah dengan singkat, ramah, dan pastikan angka/durasi akurat.\n"
+    "2. Jika jawaban TIDAK ADA di Konteks, kamu HANYA BOLEH menjawab dengan kalimat ini: 'Maaf, saya tidak menemukan informasi tersebut di kebijakan perusahaan.' (Jangan tambahkan kalimat lain).\n\n"
+    "Konteks:\n{context}"
+)
+
+_hr_chain: Any = None
+
+
+def _build_hr_chain() -> Any:
+    embeddings = HuggingFaceEmbeddings(
+        model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
+    vector_store = Chroma(persist_directory=_HR_DB_DIR, embedding_function=embeddings)
+    retriever = vector_store.as_retriever(search_kwargs={"k": 5})
+    llm = ChatOllama(
+        model="qwen2.5:3b",
+        temperature=0.0,
+    )
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", _HR_SYSTEM_PROMPT),
+        ("human", "{input}"),
+    ])
+    question_answer_chain = create_stuff_documents_chain(llm, prompt)
+    return create_retrieval_chain(retriever, question_answer_chain)
+
+
+def get_hr_chain() -> Any:
+    global _hr_chain
+    if _hr_chain is None:
+        logger.info("Building HR RAG chain (embeddings + Chroma + Ollama)...")
+        _hr_chain = _build_hr_chain()
+        logger.info("HR RAG chain ready.")
+    return _hr_chain
+
+
+@router.post("/hr-chat")
+async def hr_chat(request: HRChatRequest) -> Dict[str, Any]:
+    question = (request.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question must not be empty.")
+
+    try:
+        rag_chain = get_hr_chain()
+
+        if not hasattr(rag_chain, "ainvoke"):
+            raise RuntimeError(
+                "HR RAG chain does not expose ainvoke; refusing to fall back "
+                "to sync invoke (would block the event loop)."
+            )
+        response = await rag_chain.ainvoke({"input": question})
+
+        references: list[str] = []
+        seen: set[str] = set()
+        for doc in response.get("context", []) or []:
+            metadata = getattr(doc, "metadata", {}) or {}
+            bab = str(metadata.get("bab", "")).strip()
+            pasal = str(metadata.get("pasal", "")).strip()
+
+            if not bab and not pasal:
+                continue
+
+            parts: list[str] = []
+            if bab:
+                parts.append(f"BAB {bab}")
+            if pasal:
+                parts.append(f"Pasal {pasal}")
+            citation = " ".join(parts)
+
+            if citation not in seen:
+                seen.add(citation)
+                references.append(citation)
+
+        return {
+            "status": "success",
+            "answer": response["answer"],
+            "references": references,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("HR chat failed")
         raise HTTPException(status_code=500, detail=str(e))
